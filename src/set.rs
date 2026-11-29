@@ -1,10 +1,4 @@
 #![allow(unexpected_cfgs)]
-#[cfg(any(
-    test,
-    feature = "test_util",
-    not(feature = "cursor_nightly_experimental")
-))]
-use core::cmp::max;
 use core::mem;
 use core::{
     cmp::Ordering,
@@ -27,18 +21,25 @@ use crate::sorted_disjoint::RangeOnce;
 use alloc::collections::btree_map::CursorMut;
 use alloc::collections::{BTreeMap, btree_map};
 use alloc::string::String;
-#[cfg(any(
-    test,
-    feature = "test_util",
-    not(feature = "cursor_nightly_experimental")
-))]
-use alloc::vec::Vec;
 use gen_ops::gen_ops_ex;
 
 use crate::ranges_iter::RangesIter;
 use crate::unsorted_disjoint::{SortedDisjointWithLenSoFar, UnsortedDisjoint};
 use crate::{Integer, prelude::*};
 use crate::{IntoRangesIter, UnionIter};
+
+#[cfg(any(
+    test,
+    feature = "test_util",
+    not(feature = "cursor_nightly_experimental")
+))]
+mod range_insert_adapter;
+#[cfg(any(
+    test,
+    feature = "test_util",
+    not(feature = "cursor_nightly_experimental")
+))]
+mod range_insert_algorithm;
 
 // // FUTURE: use fn range to implement one-at-a-time intersection, difference, etc. and then add more inplace ops.
 
@@ -828,41 +829,6 @@ impl<T: Integer> RangeSetBlaze<T> {
         self.ranges().is_disjoint(other.ranges())
     }
 
-    #[cfg(any(
-        test,
-        feature = "test_util",
-        not(feature = "cursor_nightly_experimental")
-    ))]
-    fn delete_extra(&mut self, internal_range: &RangeInclusive<T>) {
-        let (start, end) = internal_range.clone().into_inner();
-        let mut after = self.btree_map.range_mut(start..);
-        let (start_after, end_after) = after
-            .next()
-            .expect("Real assert: there will always be a next");
-        debug_assert!(start == *start_after && end == *end_after);
-
-        let mut end_new = end;
-        let delete_list = after
-            .map_while(|(start_delete, end_delete)| {
-                // must check this in two parts to avoid overflow
-                if *start_delete <= end || *start_delete <= end.add_one() {
-                    end_new = max(end_new, *end_delete);
-                    self.len -= T::safe_len(&(*start_delete..=*end_delete));
-                    Some(*start_delete)
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        if end_new > end {
-            self.len += T::safe_len(&(end..=end_new.sub_one()));
-            *end_after = end_new;
-        }
-        for start in delete_list {
-            self.btree_map.remove(&start);
-        }
-    }
-
     /// Adds a value to the set.
     ///
     /// Returns whether the value was newly inserted. That is:
@@ -1160,30 +1126,7 @@ impl<T: Integer> RangeSetBlaze<T> {
         not(feature = "cursor_nightly_experimental")
     ))]
     pub(crate) fn internal_add_baseline(&mut self, range: RangeInclusive<T>) {
-        let (start, end) = range.clone().into_inner();
-        if end < start {
-            return;
-        }
-        // FUTURE: would be nice of BTreeMap to have a partition_point function that returns two iterators
-        let mut before = self.btree_map.range_mut(..=start).rev();
-        if let Some((start_before, end_before)) = before.next() {
-            // Must check this in two parts to avoid overflow
-            if (*end_before)
-                .checked_add_one()
-                .is_some_and(|end_before_succ| end_before_succ < start)
-            {
-                self.internal_add2(&range);
-            } else if *end_before < end {
-                self.len += T::safe_len(&(*end_before..=end.sub_one()));
-                *end_before = end;
-                let start_before = *start_before;
-                self.delete_extra(&(start_before..=end));
-            } else {
-                // completely contained, so do nothing
-            }
-        } else {
-            self.internal_add2(&range);
-        }
+        range_insert_adapter::insert(&mut self.btree_map, &mut self.len, range);
     }
 
     #[cfg(feature = "cursor_nightly_experimental")]
@@ -1290,20 +1233,6 @@ impl<T: Integer> RangeSetBlaze<T> {
         {
             self.internal_add_baseline(range);
         }
-    }
-
-    #[cfg(any(
-        test,
-        feature = "test_util",
-        not(feature = "cursor_nightly_experimental")
-    ))]
-    #[inline]
-    fn internal_add2(&mut self, internal_range: &RangeInclusive<T>) {
-        let (start, end) = internal_range.clone().into_inner();
-        let was_there = self.btree_map.insert(start, end);
-        debug_assert!(was_there.is_none()); // real assert
-        self.delete_extra(internal_range);
-        self.len += T::safe_len(internal_range);
     }
 
     /// Returns the number of elements in the set.
