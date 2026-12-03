@@ -622,8 +622,8 @@ not minimal extracted `u32` programs. The host/device split is a reading aid: so
 contain declarations or launch glue for both sides.
 
 The inventory below is pinned to `b97205e7`, except the parallel range finder and the
-`CubeCL` engine, which are counted in the uncommitted working tree; source line intervals are inclusive. Shared
-components are listed once and included in each applicable engine's footprint.
+`CubeCL` engine, which are counted at `db4e68a6`. Source line intervals are inclusive.
+Shared components are listed once and included in each applicable engine's footprint.
 
 | Component | Source regions | Code LOC |
 | --- | --- | ---: |
